@@ -204,13 +204,29 @@ declare -A NEXT_RETRY=()
 declare -A RETRY_DELAY=()
 
 sync_and_apply_pool() {
+    local force="${1:-0}"
     local new_sig="${current_active_marks[*]:-}"
-    if [ "$new_sig" != "$LAST_ACTIVE_SIG" ]; then
+    if [ "$force" -eq 1 ] || [ "$new_sig" != "$LAST_ACTIVE_SIG" ]; then
         LAST_ACTIVE_SIG="$new_sig"
         update_nftables_pool "${current_active_marks[@]}"
         echo "captive-wan-lb: active WAN pool updated -> [${new_sig}] (count: ${#current_active_marks[@]})"
         logger -t captive-service -p daemon.notice "Active WAN pool updated: [${new_sig}]"
     fi
+}
+
+# A reload of /etc/nftables.conf (package upgrade, `nftables.service reload`, manual
+# `nft -f`) resets flow_dispatch to the generated placeholder `drop`, which stops all
+# client traffic until some WAN state changes. Detect that drift and re-apply.
+# Returns 0 when the live chain does not match the intended pool.
+pool_needs_apply() {
+    local cur="${1:-}"
+    [ -z "$cur" ] && cur=$(nft list chain ip wan_lb flow_dispatch 2>/dev/null || true)
+    if [ "${#current_active_marks[@]}" -eq 0 ]; then
+        printf '%s' "$cur" | grep -qE '^[[:space:]]*drop' && return 1
+        return 0
+    fi
+    printf '%s' "$cur" | grep -q 'meta mark set' && return 1
+    return 0
 }
 
 while true; do
@@ -293,6 +309,13 @@ while true; do
             fi
         fi
     done
+
+    # Re-apply if something outside this script reset the dispatch chain
+    if pool_needs_apply; then
+        echo "captive-wan-lb: flow_dispatch drifted from intended pool, re-applying."
+        logger -t captive-service -p daemon.warn "flow_dispatch drift detected, re-applying pool"
+        sync_and_apply_pool 1
+    fi
 
     sleep "$DELAY"
 done

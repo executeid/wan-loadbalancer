@@ -66,6 +66,7 @@
         owner: root
         group: root
         mode: "0644"
+      notify: Restart captive
 
     - name: Apply base nftables rules
       ansible.builtin.command:
@@ -100,6 +101,7 @@
         owner: root
         group: root
         mode: "0755"
+      notify: Restart captive
 
     - name: Deploy /etc/captive.conf
       ansible.builtin.template:

@@ -100,5 +100,26 @@ assert_eq "60" "$(next_delay 30)" "backoff doubles"
 assert_eq "120" "$(next_delay 60)" "backoff reaches cap"
 assert_eq "120" "$(next_delay 120)" "backoff clamps at RETRY_MAX"
 
+# 5. Drift detection: nftables reload must not leave the pool stuck on `drop`
+eval "$(sed -n '/^pool_needs_apply() {/,/^}/p' wan-lb-v2/scripts/captive-wan-lb.sh)"
+
+PLACEHOLDER='table ip wan_lb {
+	chain flow_dispatch {
+		drop
+	}
+}'
+LIVE='table ip wan_lb {
+	chain flow_dispatch {
+		meta mark set jhash ip saddr . ip daddr . meta l4proto . th sport . th dport mod 2 map { 0 : 101, 1 : 102 }
+	}
+}'
+
+current_active_marks=(101 102)
+if pool_needs_apply "$PLACEHOLDER"; then PASS=$((PASS + 1)); else echo "FAIL: placeholder chain must trigger re-apply" >&2; FAIL=$((FAIL + 1)); fi
+if pool_needs_apply "$LIVE"; then echo "FAIL: live chain must not trigger re-apply" >&2; FAIL=$((FAIL + 1)); else PASS=$((PASS + 1)); fi
+
+current_active_marks=()
+if pool_needs_apply "$PLACEHOLDER"; then echo "FAIL: empty pool already drop, no re-apply needed" >&2; FAIL=$((FAIL + 1)); else PASS=$((PASS + 1)); fi
+
 echo "Self-check completed: $PASS passed, $FAIL failed."
 [ "$FAIL" -eq 0 ]

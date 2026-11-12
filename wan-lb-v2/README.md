@@ -231,6 +231,23 @@ killed healthy long-lived TCP sessions roughly 47 times in 9 days.
 WAN states are implicit in the pool: in `flow_dispatch` = eligible; absent =
 withdrawn. Only the `ONLINE` condition (204 probe) qualifies.
 
+### Drift reconciliation
+
+`flow_dispatch` and `dns_dispatch` are generated at runtime, but
+`/etc/nftables.conf` is applied at boot by `nftables.service` and contains a
+placeholder `drop` in both chains. Any reload of that file — package upgrade,
+`systemctl reload nftables`, manual `nft -f` — silently resets the pool and stops
+all client traffic until some WAN changes state. To make that self-healing, every
+loop iteration compares the live chain against the intended pool and re-applies it
+on mismatch:
+
+```text
+captive-wan-lb: flow_dispatch drifted from intended pool, re-applying.
+```
+
+The playbook also notifies `Restart captive` when `nftables.conf` or the daemon
+changes, so a deploy re-fills the pool immediately.
+
 ## Operations
 
 ```bash
@@ -294,6 +311,7 @@ Problems found in production and the fixes now in the repo:
 | cloudflared `timeout: no recent network activity`, bad gateway | `numgen random` moved resumed UDP/QUIC flows to a different WAN, changing source IP; UDP conntrack expired at 30s | jhash 5-tuple dispatch + UDP timeouts 300/600 |
 | `journalctl` flooded with deleted conntrack entries | `conntrack -D` writes deleted flows to stdout | redirect to `/dev/null` |
 | `ens193` flaps every ~25s for hours | upstream (Firepower) blocks that WAN for ~10 min after policy hits | persistent retry with backoff; WAN simply stays out until upstream restores |
+| Whole network dead after a deploy / `nft` reload, service still "active" | applying `/etc/nftables.conf` resets the generated chains to the `drop` placeholder and nothing rewrote them | drift detection re-applies the pool every cycle; playbook notifies a captive restart |
 
 `snmpd.service` is enabled but failed on this host; it is unrelated to routing.
 Disable it if unwanted: `systemctl disable --now snmpd`.
