@@ -1,0 +1,143 @@
+---
+- name: Deploy Multi-WAN Captive Portal Load Balancer
+  hosts: routers
+  become: true
+  tasks:
+    - name: Check deployment inputs
+      ansible.builtin.assert:
+        that:
+          - accounts | length > 0
+          - dns_resolver | length > 0
+          - dns_resolver != '192.0.2.53'
+          - portal.login_url | length > 0
+        fail_msg: >-
+          Missing deployment values. Supply real accounts, dns_resolver and
+          portal endpoints with -e @secrets.yml (see secrets.yml.example).
+        quiet: true
+
+    - name: Install required packages
+      ansible.builtin.package:
+        name:
+          - nftables
+          - curl
+          - iproute2
+          - conntrack
+        state: present
+
+    - name: Load BBR congestion control kernel module
+      community.general.modprobe:
+        name: tcp_bbr
+        state: present
+      failed_when: false
+
+    - name: Configure sysctl for forwarding, performance, and loose rp_filter
+      ansible.posix.sysctl:
+        name: "{{ item.name }}"
+        value: "{{ item.value }}"
+        state: present
+        sysctl_file: /etc/sysctl.d/99-wan-lb.conf
+        reload: true
+      loop:
+        - { name: "net.ipv4.ip_forward", value: "1" }
+        - { name: "net.ipv4.conf.all.rp_filter", value: "2" }
+        - { name: "net.ipv4.conf.default.rp_filter", value: "2" }
+        - { name: "net.core.default_qdisc", value: "fq" }
+        - { name: "net.ipv4.tcp_congestion_control", value: "bbr" }
+        - { name: "net.ipv4.tcp_fastopen", value: "3" }
+        - { name: "net.ipv6.conf.all.disable_ipv6", value: "1" }
+        - { name: "net.ipv6.conf.default.disable_ipv6", value: "1" }
+        # Keep long-lived UDP (QUIC tunnels, WireGuard) alive instead of expiring at 30s
+        - { name: "net.netfilter.nf_conntrack_udp_timeout", value: "300" }
+        - { name: "net.netfilter.nf_conntrack_udp_timeout_stream", value: "600" }
+
+    - name: Set loose rp_filter on client and WAN interfaces
+      ansible.posix.sysctl:
+        name: "net.ipv4.conf.{{ item }}.rp_filter"
+        value: "2"
+        state: present
+        sysctl_file: /etc/sysctl.d/99-wan-lb.conf
+        reload: true
+      loop: "{{ [client_interface] + wan_interfaces }}"
+
+    - name: Deploy base nftables configuration
+      ansible.builtin.template:
+        src: templates/nftables.conf.j2
+        dest: /etc/nftables.conf
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Apply base nftables rules
+      ansible.builtin.command:
+        cmd: /usr/sbin/nft -f /etc/nftables.conf
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Enable and start nftables service
+      ansible.builtin.systemd:
+        name: nftables
+        enabled: true
+        state: started
+
+    - name: Install policy routing script
+      ansible.builtin.template:
+        src: templates/wan-routing.sh.j2
+        dest: /usr/local/bin/wan-routing.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Initialize policy routing tables
+      ansible.builtin.command:
+        cmd: /usr/local/bin/wan-routing.sh init
+      changed_when: false
+      when: not ansible_check_mode
+
+    - name: Install captive daemon script
+      ansible.builtin.copy:
+        src: ../scripts/captive-wan-lb.sh
+        dest: /usr/local/bin/captive-wan-lb.sh
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Deploy /etc/captive.conf
+      ansible.builtin.template:
+        src: templates/captive.conf.j2
+        dest: /etc/captive.conf
+        owner: root
+        group: root
+        mode: "0600"
+      notify: Restart captive
+
+    - name: Deploy captive.service unit
+      ansible.builtin.copy:
+        src: ../captive.service
+        dest: /etc/systemd/system/captive.service
+        owner: root
+        group: root
+        mode: "0644"
+      notify:
+        - Reload systemd
+        - Restart captive
+
+    - name: Flush handlers to reload systemd
+      ansible.builtin.meta: flush_handlers
+
+    - name: Enable and start captive service
+      ansible.builtin.systemd:
+        name: captive.service
+        enabled: true
+        state: started
+      when: not ansible_check_mode
+
+  handlers:
+    - name: Reload systemd
+      ansible.builtin.systemd:
+        daemon_reload: true
+
+    - name: Restart captive
+      ansible.builtin.systemd:
+        name: captive.service
+        state: restarted
+      when: not ansible_check_mode

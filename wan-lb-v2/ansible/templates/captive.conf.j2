@@ -1,0 +1,24 @@
+# /etc/captive.conf
+# Managed by Ansible - mode 0600
+
+INTERFACES="{{ wan_interfaces | join(' ') }}"
+WAN_TABLE_BASE={{ wan_table_base }}
+
+ACCOUNTS="
+{% for acc in accounts %}
+{{ acc }}
+{% endfor %}
+"
+
+CHECK_URL="{{ portal.check_url }}"
+LOGIN_URL="{{ portal.login_url }}"
+ORIGIN="{{ portal.origin }}"
+UA="{{ portal.user_agent }}"
+
+DELAY={{ portal.delay }}
+CONNECT_TIMEOUT={{ portal.connect_timeout }}
+MAX_TIME={{ portal.max_time }}
+
+FAIL_THRESHOLD={{ portal.fail_threshold }}
+RETRY_MIN={{ portal.retry_min }}
+RETRY_MAX={{ portal.retry_max }}

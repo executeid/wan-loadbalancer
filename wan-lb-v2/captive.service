@@ -1,0 +1,18 @@
+[Unit]
+Description=Auto Login Captive Portal & WAN Load Balancer
+After=network-online.target nftables.service
+Wants=network-online.target
+Requires=nftables.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/captive-wan-lb.sh
+Restart=always
+RestartSec=10
+User=root
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+TimeoutStopSec=15
+KillMode=mixed
+
+[Install]
+WantedBy=multi-user.target

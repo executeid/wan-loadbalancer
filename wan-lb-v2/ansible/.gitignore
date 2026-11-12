@@ -1,0 +1,4 @@
+# Secrets: never commit real portal credentials
+secrets.yml
+*.vault.yml
+*.retry
