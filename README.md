@@ -34,6 +34,14 @@ In essence, the traffic flows as follows: a client on the local network sends tr
 -   Automatic login to captive portals (standalone or multi-WAN).
 -   One-line automated installation for any Linux computer.
 -   Credentials kept securely in `/etc/captive.conf` (mode 0600).
+-   FreshTomato (BusyBox) router support with 15s checks and portal-unreachable WAN MAC rotation.
+
+## Repository Layout
+
+- `scripts/captive.sh` — Standalone single-interface captive portal auto-login for Linux (`systemd`, clean `SIGTERM` handling).
+- `scripts/captive_freshtomato_v2.4.sh` — FreshTomato (BusyBox) 15s daemon loop with 1-minute scheduler watchdog, portal-unreachable WAN MAC rotation, and 30m cooldown.
+- `wan-lb-v2/` — Kernel-native multi-WAN captive portal load balancer (see `wan-lb-v2/README.md`).
+- Root `*.service`, `nftables.conf`, `redsocks.conf`, `scripts/go-dispatch.sh` — Legacy v1 `macvlan` + `redsocks` + `go-dispatch-proxy` setup.
 
 ## Quick Install (Standalone Captive Portal Auto-Login)
 
@@ -65,6 +73,28 @@ sudo journalctl -u captive.service -f   # View live logs
 sudo nano /etc/captive.conf              # Edit credentials/interface
 sudo systemctl restart captive.service  # Apply changes
 ```
+
+---
+
+## FreshTomato Router (`captive_freshtomato_v2.4.sh`)
+
+For FreshTomato (BusyBox) routers where `systemd` is not available:
+
+1. Copy `scripts/captive_freshtomato_v2.4.sh` to `/jffs/captive_v2.4.sh` on the router, edit `ACCOUNTS` and `LOGIN_URL`, and `chmod +x /jffs/captive_v2.4.sh`.
+2. In FreshTomato **Administration → Scheduler**, set a custom job every 1 minute running `/jffs/captive_v2.4.sh`.
+   - The script runs a **15-second** connectivity loop (`CHECK_INTERVAL=15`) and uses `/tmp/captive.lock` so the 1-minute scheduler acts as a watchdog.
+   - If the portal host is confirmed unreachable (empty response + 2s retry, **not** account-limit or wrong-credential errors), it rotates `wan_mac` in RAM (no flash wear), runs `service wan restart`, and retries login immediately.
+   - After 5 consecutive failed MAC rotations, it enters a 30-minute rotation cooldown.
+
+---
+
+## Hardening Notes (Network & DNS)
+
+- **Linux (`NetworkManager` + `captive.service`):**
+  - Pin the captive portal IP in `/etc/hosts` if upstream DNS resolvers are flaky.
+  - Disable unused IPv6 on the WAN profile and raise DHCP timeout (`nmcli con modify WAN ipv6.method disabled ipv4.dhcp-timeout 120`).
+- **FreshTomato (`dnsmasq_custom`):**
+  - If upstream DNS is slow/intermittent and DoT/DoH are blocked, enable `use-stale-cache=3600`, `min-cache-ttl=300`, `all-servers`, and (on IPv4-only WANs) `filter-AAAA`.
 
 ---
 

@@ -50,7 +50,7 @@ ACCOUNT_INDEX=0
 # --------------------
 # Clean shutdown on systemd stop
 # --------------------
-trap 'echo "captive: received stop signal, exiting"; exit 0' SIGTERM SIGINT
+trap 'echo "captive: received stop signal, exiting"; kill $(jobs -p) 2>/dev/null; exit 0' SIGTERM SIGINT
 
 # ====================
 # Minimal URL-encode for POST values
@@ -181,6 +181,7 @@ echo "captive: service started (interface: $INTERFACE, interval: ${DELAY}s)"
 do_login
 
 while true; do
-    sleep "$DELAY"
+    sleep "$DELAY" &
+    wait $!
     do_login
 done
