@@ -38,8 +38,8 @@ In essence, the traffic flows as follows: a client on the local network sends tr
 
 ## Repository Layout
 
-- `scripts/captive.sh` — Standalone single-interface captive portal auto-login for Linux (`systemd`, clean `SIGTERM` handling).
-- `scripts/captive_freshtomato_v2.4.sh` — FreshTomato (BusyBox) 15s daemon loop with 1-minute scheduler watchdog, portal-unreachable WAN MAC rotation, and 30m cooldown.
+- `autologin/` — **Auto-login only (no load balancer):** standalone Linux (`autologin/linux/`) and FreshTomato (`autologin/freshtomato/captive_v2.3.sh`, `captive_v2.4.sh`). See `autologin/README.md`.
+- `scripts/captive.sh` — Kept in place for `install.sh` one-line installer compatibility.
 - `wan-lb-v2/` — Kernel-native multi-WAN captive portal load balancer (see `wan-lb-v2/README.md`).
 - Root `*.service`, `nftables.conf`, `redsocks.conf`, `scripts/go-dispatch.sh` — Legacy v1 `macvlan` + `redsocks` + `go-dispatch-proxy` setup.
 
@@ -76,11 +76,11 @@ sudo systemctl restart captive.service  # Apply changes
 
 ---
 
-## FreshTomato Router (`captive_freshtomato_v2.4.sh`)
+## FreshTomato Router (`autologin/freshtomato/captive_v2.4.sh`)
 
 For FreshTomato (BusyBox) routers where `systemd` is not available:
 
-1. Copy `scripts/captive_freshtomato_v2.4.sh` to `/jffs/captive_v2.4.sh` on the router, edit `ACCOUNTS` and `LOGIN_URL`, and `chmod +x /jffs/captive_v2.4.sh`.
+1. Copy `autologin/freshtomato/captive_v2.4.sh` (or `captive_v2.3.sh`) to `/jffs/captive_v2.4.sh` on the router, edit `ACCOUNTS` and `LOGIN_URL`, and `chmod +x /jffs/captive_v2.4.sh`.
 2. In FreshTomato **Administration → Scheduler**, set a custom job every 1 minute running `/jffs/captive_v2.4.sh`.
    - The script runs a **15-second** connectivity loop (`CHECK_INTERVAL=15`) and uses `/tmp/captive.lock` so the 1-minute scheduler acts as a watchdog.
    - If the portal host is confirmed unreachable (empty response + 2s retry, **not** account-limit or wrong-credential errors), it rotates `wan_mac` in RAM (no flash wear), runs `service wan restart`, and retries login immediately.
